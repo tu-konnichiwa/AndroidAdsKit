@@ -65,8 +65,10 @@ public object AdsSdk {
         }
         return deferred.await()
     }
+}
 
-    private fun AdsRequestConfiguration.toSdkConfiguration(): RequestConfiguration =
+/** Maps the library's SDK-neutral configuration; null treatment flags and rating stay unspecified. */
+internal fun AdsRequestConfiguration.toSdkConfiguration(): RequestConfiguration =
         RequestConfiguration.Builder()
             .setTestDeviceIds(testDeviceIds)
             .setMaxAdContentRating(
@@ -93,4 +95,3 @@ public object AdsSdk {
                 }
             )
             .build()
-}
