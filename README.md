@@ -61,20 +61,12 @@ guide](https://docs.jitpack.io/android/) for repository and build details.
 
 ## Configure the consuming app
 
-Add your AdMob app ID to the **application** manifest of the consuming app. The library module does
-not contain an app-specific ID:
-
-```xml
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <application>
-        <meta-data
-            android:name="com.google.android.gms.ads.APPLICATION_ID"
-            android:value="@string/admob_app_id" />
-    </application>
-</manifest>
-```
-
-Keep the value in the app's resources, for example `app/src/main/res/values/strings.xml`:
+This library uses the [GMA Next Gen SDK](https://developers.google.com/admob/android/next-gen)
+(`com.google.android.libraries.ads.mobile.sdk:ads-mobile-sdk`). Next Gen takes the AdMob app ID as an
+argument to `AdsKit.initialize(applicationId, ...)` instead of reading the
+`com.google.android.gms.ads.APPLICATION_ID` manifest entry. The library module does not contain an
+app-specific ID. Keep the value in the app's resources, for example
+`app/src/main/res/values/strings.xml`:
 
 ```xml
 <resources>
@@ -115,7 +107,8 @@ class MainActivity : AppCompatActivity() {
             }
 
             adsKit.initialize(
-                AdsRequestConfiguration(
+                applicationId = getString(R.string.admob_app_id),
+                configuration = AdsRequestConfiguration(
                     testDeviceIds = listOf("YOUR_TEST_DEVICE_HASHED_ID"),
                     maxAdContentRating = "PG"
                 )
@@ -127,8 +120,8 @@ class MainActivity : AppCompatActivity() {
 ```
 
 For production, remove the example test device ID or replace it with the device IDs used for QA.
-`AdsRequestConfiguration` is applied once per process. Every later call to `AdsKit.initialize()` or
-`AdsSdk.initialize()` must pass the same configuration; a different configuration throws
+The app ID and `AdsRequestConfiguration` are applied once per process. Every later call to
+`AdsKit.initialize()` or `AdsSdk.initialize()` must pass the same values; a different value throws
 `IllegalArgumentException`. The `childDirectedTreatment` and `underAgeOfConsent` flags default to
 unspecified (`null`). Set them only according to the app's applicable requirements.
 
@@ -187,18 +180,23 @@ lifecycleScope.launch {
 ```
 
 Available sizes are `BannerAdSize.AnchoredAdaptive` (default), `MediumRectangle`, and
-`Fixed(AdSize)`. For a collapsible banner, also set `collapsibleEdge` and a unique
+`Fixed(AdSize)`, where `AdSize` is `com.google.android.libraries.ads.mobile.sdk.banner.AdSize`. For a collapsible banner, also set `collapsibleEdge` and a unique
 `collapsibleRequestId` in `BannerAdOptions`. `highFloorAdUnitId` is attempted before `adUnitId`;
 `fallbackAdUnitId` is used after `adUnitId` only when no high-floor ID is configured. Each ad-unit
 attempt has its own bounded `loadTimeoutMillis` (maximum five minutes). Pass a `LifecycleOwner` to
-pause, resume, and destroy the banner with that lifecycle; otherwise close the session yourself.
+destroy the banner with that lifecycle (Next Gen manages pause and resume itself); otherwise close the
+session yourself.
 
 ## Native ads
 
-Create a native layout whose root is Google's `NativeAdView`, or which contains one with
+Create a native layout whose root is
+`com.google.android.libraries.ads.mobile.sdk.nativead.NativeAdView`, or which contains one with
 `@id/ad_container`. Add the asset IDs used by the layout: `ad_headline`, `ad_media`, `ad_body`,
 `ad_call_to_action`, `ad_app_icon`, `ad_advertiser`, and `ad_stars`. Assets are optional. Media uses
-Google's `MediaView`; rating uses a `RatingBar`.
+`com.google.android.libraries.ads.mobile.sdk.nativead.MediaView`; rating uses a `RatingBar`. Layouts
+written for the old `com.google.android.gms.ads.nativead.*` views must switch to these classes.
+`NativePlacement.mediaAspectRatio` takes a `NativeAd.NativeMediaAspectRatio` value (default
+`LANDSCAPE`).
 
 ```kotlin
 val placement = NativePlacement(
