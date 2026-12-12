@@ -58,22 +58,23 @@ public class AdsKit @JvmOverloads constructor(
     /** Forward the owning app/process background event for app-open eligibility checks. */
     public fun recordBackground() { coordinator.recordBackground() }
 
-    /** Initializes the SDK once, applying [configuration] process-wide. */
+    /** Initializes the SDK once with the AdMob [applicationId], applying [configuration] process-wide. */
     public suspend fun initialize(
+        applicationId: String,
         configuration: AdsRequestConfiguration = AdsRequestConfiguration()
     ) {
         check(!closed.get()) { "AdsKit is closed" }
-        AdsSdk.initialize(appContext, configuration)
+        AdsSdk.initialize(appContext, applicationId, configuration)
     }
 
     public fun interstitial(config: InterstitialAdConfig): InterstitialAdManager =
-        InterstitialAdManager(appContext, config, effectiveGate, coordinator, paidEventListener).also(::register)
+        InterstitialAdManager(config, effectiveGate, coordinator, paidEventListener).also(::register)
 
     public fun rewarded(config: RewardedAdConfig): RewardedAdManager =
-        RewardedAdManager(appContext, config, effectiveGate, coordinator, paidEventListener).also(::register)
+        RewardedAdManager(config, effectiveGate, coordinator, paidEventListener).also(::register)
 
     public fun appOpen(config: AppOpenAdConfig): AppOpenAdManager =
-        AppOpenAdManager(appContext, config, effectiveGate, coordinator, paidEventListener).also(::register)
+        AppOpenAdManager(config, effectiveGate, coordinator, paidEventListener).also(::register)
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return

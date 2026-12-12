@@ -1,6 +1,6 @@
 package com.tukonnichiwa.adskit.banner
 
-import com.google.android.gms.ads.AdSize
+import com.google.android.libraries.ads.mobile.sdk.banner.AdSize
 import java.util.UUID
 
 /** Banner sizes offered by [BannerAdManager]. */

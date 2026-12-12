@@ -8,20 +8,22 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
-import com.google.ads.mediation.admob.AdMobAdapter
-import com.google.android.gms.ads.AdListener
-import com.google.android.gms.ads.AdRequest
-import com.google.android.gms.ads.AdSize
-import com.google.android.gms.ads.AdView
-import com.google.android.gms.ads.LoadAdError
-import com.google.android.gms.ads.AdValue
+import com.google.android.libraries.ads.mobile.sdk.banner.AdSize
+import com.google.android.libraries.ads.mobile.sdk.banner.AdView
+import com.google.android.libraries.ads.mobile.sdk.banner.BannerAd
+import com.google.android.libraries.ads.mobile.sdk.banner.BannerAdEventCallback
+import com.google.android.libraries.ads.mobile.sdk.banner.BannerAdRequest
+import com.google.android.libraries.ads.mobile.sdk.common.AdLoadCallback
+import com.google.android.libraries.ads.mobile.sdk.common.AdValue
+import com.google.android.libraries.ads.mobile.sdk.common.LoadAdError
 import com.tukonnichiwa.adskit.AdFormat
 import com.tukonnichiwa.adskit.AdLoadFailure
-import com.tukonnichiwa.adskit.AdRevenueEvent
-import com.tukonnichiwa.adskit.AdRevenuePrecision
 import com.tukonnichiwa.adskit.AdsRequestGate
 import com.tukonnichiwa.adskit.PaidEventListener
 import com.tukonnichiwa.adskit.R
+import com.tukonnichiwa.adskit.internal.notifyPaid
+import com.tukonnichiwa.adskit.internal.runOnMain
+import com.tukonnichiwa.adskit.internal.toAdLoadFailure
 import java.io.Closeable
 import java.util.Collections
 import java.util.WeakHashMap
@@ -142,14 +144,6 @@ public class BannerAdSession internal constructor(
 
     override fun close() = destroy()
 
-    override fun onResume(owner: LifecycleOwner) {
-        if (!closed && mutableState.value != BannerAdState.BlockedByRequestGate) banner.resume()
-    }
-
-    override fun onPause(owner: LifecycleOwner) {
-        if (!closed && mutableState.value != BannerAdState.BlockedByRequestGate) banner.pause()
-    }
-
     override fun onDestroy(owner: LifecycleOwner) = destroy()
 
     private fun loadAdaptive(activity: Activity) {
@@ -184,39 +178,37 @@ public class BannerAdSession internal constructor(
         val generation = ++requestGeneration
         destroyBannerView()
         banner = AdView(activity)
-        banner.adUnitId = adUnitIds[index]
-        banner.setAdSize(size)
-        banner.adListener = object : AdListener() {
-            override fun onAdLoaded() {
-                if (!closed && generation == requestGeneration) {
-                    timeout?.let(handler::removeCallbacks)
-                    timeout = null
-                    mutableState.value = BannerAdState.Loaded
-                }
-            }
-
-            override fun onAdFailedToLoad(error: LoadAdError) {
-                if (!closed && generation == requestGeneration) failAttempt(index, error.toAdFailure())
-            }
-        }
-        banner.setOnPaidEventListener { value ->
-            paidEventListener?.onPaidEvent(
-                AdRevenueEvent(AdFormat.BANNER, value.valueMicros, value.currencyCode,
-                    value.precisionType.toRevenuePrecision())
-            )
-        }
         container.addView(banner, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ))
-        val builder = AdRequest.Builder()
+        val builder = BannerAdRequest.Builder(adUnitIds[index], size)
         options.collapsibleEdge?.let { edge ->
-            val extras = Bundle().apply {
+            builder.setGoogleExtrasBundle(Bundle().apply {
                 putString("collapsible", if (edge == BannerCollapseEdge.BOTTOM) "bottom" else "top")
                 putString("collapsible_request_id", options.collapsibleRequestId)
-            }
-            builder.addNetworkExtrasBundle(AdMobAdapter::class.java, extras)
+            })
         }
-        banner.loadAd(builder.build())
+        val paidListener = paidEventListener
+        // The SDK calls back on a background thread; state and the timeout handler live on main.
+        banner.loadAd(builder.build(), object : AdLoadCallback<BannerAd> {
+            override fun onAdLoaded(ad: BannerAd) {
+                ad.adEventCallback = object : BannerAdEventCallback {
+                    override fun onAdPaid(value: AdValue) = paidListener.notifyPaid(AdFormat.BANNER, value)
+                }
+                runOnMain {
+                    if (!closed && generation == requestGeneration) {
+                        timeout?.let(handler::removeCallbacks)
+                        timeout = null
+                        mutableState.value = BannerAdState.Loaded
+                    }
+                }
+            }
+
+            override fun onAdFailedToLoad(adError: LoadAdError) {
+                val failure = adError.toAdLoadFailure()
+                runOnMain { if (!closed && generation == requestGeneration) failAttempt(index, failure) }
+            }
+        })
         val deadline = Runnable {
             if (!closed && generation == requestGeneration) {
                 failAttempt(index, AdLoadFailure(-2, "android-ads-kit", "Banner request timed out"))
@@ -234,20 +226,9 @@ public class BannerAdSession internal constructor(
     }
 
     private fun destroyBannerView() {
-        banner.adListener = object : AdListener() {}
-        banner.setOnPaidEventListener(null)
-        banner.pause()
+        banner.getBannerAd()?.adEventCallback = null
         banner.destroy()
         container.removeView(banner)
     }
 }
 
-private fun LoadAdError.toAdFailure() = AdLoadFailure(code, domain, message)
-
-private fun Int.toRevenuePrecision(): AdRevenuePrecision = when (this) {
-    AdValue.PrecisionType.UNKNOWN -> AdRevenuePrecision.UNKNOWN
-    AdValue.PrecisionType.ESTIMATED -> AdRevenuePrecision.ESTIMATED
-    AdValue.PrecisionType.PUBLISHER_PROVIDED -> AdRevenuePrecision.PUBLISHER_PROVIDED
-    AdValue.PrecisionType.PRECISE -> AdRevenuePrecision.PRECISE
-    else -> AdRevenuePrecision.UNKNOWN
-}

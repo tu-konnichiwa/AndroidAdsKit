@@ -4,9 +4,9 @@ import android.view.View
 import android.widget.ImageView
 import android.widget.RatingBar
 import android.widget.TextView
-import com.google.android.gms.ads.nativead.MediaView
-import com.google.android.gms.ads.nativead.NativeAd
-import com.google.android.gms.ads.nativead.NativeAdView as GoogleNativeAdView
+import com.google.android.libraries.ads.mobile.sdk.nativead.MediaView
+import com.google.android.libraries.ads.mobile.sdk.nativead.NativeAd
+import com.google.android.libraries.ads.mobile.sdk.nativead.NativeAdView as GoogleNativeAdView
 import com.tukonnichiwa.adskit.R
 
 /** Binds standard native-ad asset IDs inside a Google Mobile Ads native-ad view. */
@@ -23,7 +23,7 @@ internal class NativeAdBinding(private val root: View) {
 
     fun requireNativeAdView() {
         require(nativeAdView != null) {
-            "The ad layout must use Google NativeAdView as its root or include @id/ad_container"
+            "The ad layout must use the Next Gen SDK NativeAdView as its root or include @id/ad_container"
         }
     }
 
@@ -31,7 +31,6 @@ internal class NativeAdBinding(private val root: View) {
         val adView = requireNotNull(nativeAdView)
 
         adView.headlineView = headline
-        adView.mediaView = media
         adView.bodyView = body
         adView.callToActionView = callToAction
         adView.iconView = icon
@@ -39,12 +38,11 @@ internal class NativeAdBinding(private val root: View) {
         adView.starRatingView = rating
 
         headline?.text = ad.headline
-        media?.mediaContent = ad.mediaContent
         bindOptionalText(body, ad.body)
         bindOptionalText(callToAction as? TextView, ad.callToAction)
         bindOptionalIcon(ad)
         bindAdvertiserOrRating(ad)
-        adView.setNativeAd(ad)
+        adView.registerNativeAd(ad, media)
     }
 
     fun clear() {

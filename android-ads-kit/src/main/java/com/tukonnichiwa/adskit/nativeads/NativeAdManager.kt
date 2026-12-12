@@ -1,16 +1,18 @@
 package com.tukonnichiwa.adskit.nativeads
 
 import android.content.Context
-import com.google.android.gms.ads.AdListener
-import com.google.android.gms.ads.AdLoader
-import com.google.android.gms.ads.AdRequest
-import com.google.android.gms.ads.LoadAdError
-import com.google.android.gms.ads.VideoOptions
-import com.google.android.gms.ads.nativead.NativeAd
-import com.google.android.gms.ads.nativead.NativeAdOptions
+import com.google.android.libraries.ads.mobile.sdk.common.AdValue
+import com.google.android.libraries.ads.mobile.sdk.common.LoadAdError
+import com.google.android.libraries.ads.mobile.sdk.common.VideoOptions
+import com.google.android.libraries.ads.mobile.sdk.nativead.NativeAd
+import com.google.android.libraries.ads.mobile.sdk.nativead.NativeAdEventCallback
+import com.google.android.libraries.ads.mobile.sdk.nativead.NativeAdLoader
+import com.google.android.libraries.ads.mobile.sdk.nativead.NativeAdLoaderCallback
+import com.google.android.libraries.ads.mobile.sdk.nativead.NativeAdRequest
 import com.tukonnichiwa.adskit.AdsRequestGate
 import com.tukonnichiwa.adskit.AdFormat
 import com.tukonnichiwa.adskit.PaidEventListener
+import com.tukonnichiwa.adskit.internal.SDK_ERROR_DOMAIN
 import com.tukonnichiwa.adskit.internal.notifyPaid
 import java.io.Closeable
 import java.util.concurrent.ConcurrentHashMap
@@ -34,12 +36,11 @@ import kotlinx.coroutines.withContext
  * Create one manager per application process and call [close] when the application is terminating.
  */
 public class NativeAdManager(
-    context: Context,
+    @Suppress("UNUSED_PARAMETER") context: Context,
     private val maxCachedAdsPerPlacement: Int = 3,
     private val requestGate: AdsRequestGate = AdsRequestGate.allowAll,
     private val paidEventListener: PaidEventListener? = null
 ) : Closeable {
-    private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val pools = ConcurrentHashMap<String, AdPool<NativeAd>>()
     private val states = ConcurrentHashMap<String, MutableStateFlow<NativePlacementState>>()
@@ -64,7 +65,6 @@ public class NativeAdManager(
         checkOpen()
         require(adUnitId.isNotBlank()) { "adUnitId must not be blank" }
         if (!requestGate.canRequestAds()) return NativeAdLoadResult.BlockedByRequestGate
-        val options = placement?.let(::nativeAdOptions) ?: nativeAdOptions(null)
         val primary = placement?.highFloorAdUnitId ?: adUnitId
         val normal = when {
             placement?.highFloorAdUnitId != null -> adUnitId
@@ -72,9 +72,9 @@ public class NativeAdManager(
             else -> null
         }
         val timeoutMillis = placement?.loadTimeoutMillis ?: 30_000L
-        val first = loadOne(primary, options, timeoutMillis)
+        val first = loadOne(primary, placement, timeoutMillis)
         return if (first is NativeAdLoadResult.Failed && normal != null && normal != primary) {
-            loadOne(normal, options, timeoutMillis)
+            loadOne(normal, placement, timeoutMillis)
         } else first
     }
 
@@ -110,13 +110,13 @@ public class NativeAdManager(
                 val primaryUnitId = placement.highFloorAdUnitId ?: placement.adUnitId
                 val normalUnitId = if (placement.highFloorAdUnitId != null) placement.adUnitId
                     else placement.fallbackAdUnitId
-                val primaryResult = loadOne(primaryUnitId, nativeAdOptions(placement), placement.loadTimeoutMillis)
+                val primaryResult = loadOne(primaryUnitId, placement, placement.loadTimeoutMillis)
                 val result = when {
                     primaryResult is NativeAdLoadResult.Loaded -> primaryResult
                     primaryResult is NativeAdLoadResult.BlockedByRequestGate -> primaryResult
                     normalUnitId != null && normalUnitId != primaryUnitId -> {
                         if (primaryResult is NativeAdLoadResult.Failed) lastFailure = primaryResult.error
-                        loadOne(normalUnitId, nativeAdOptions(placement), placement.loadTimeoutMillis)
+                        loadOne(normalUnitId, placement, placement.loadTimeoutMillis)
                     }
                     else -> primaryResult
                 }
@@ -208,45 +208,43 @@ public class NativeAdManager(
         states.clear()
     }
 
-    private suspend fun loadOne(adUnitId: String, options: NativeAdOptions, timeoutMillis: Long): NativeAdLoadResult {
+    private suspend fun loadOne(adUnitId: String, placement: NativePlacement?, timeoutMillis: Long): NativeAdLoadResult {
         if (!requestGate.canRequestAds()) return NativeAdLoadResult.BlockedByRequestGate
-        return kotlinx.coroutines.withTimeoutOrNull(timeoutMillis) { loadOneWithoutTimeout(adUnitId, options) }
+        return kotlinx.coroutines.withTimeoutOrNull(timeoutMillis) { loadOneWithoutTimeout(nativeAdRequest(adUnitId, placement)) }
             ?: NativeAdLoadResult.Failed(NativeAdLoadFailure(-2, "android-ads-kit", "Ad request timed out"))
     }
 
-    private suspend fun loadOneWithoutTimeout(adUnitId: String, options: NativeAdOptions): NativeAdLoadResult {
+    private suspend fun loadOneWithoutTimeout(request: NativeAdRequest): NativeAdLoadResult {
         return withContext(Dispatchers.Main.immediate) {
             suspendCancellableCoroutine { continuation ->
                 val delivered = AtomicBoolean(false)
                 continuation.invokeOnCancellation { delivered.set(true) }
 
                 try {
-                    val loader = AdLoader.Builder(appContext, adUnitId)
-                        .forNativeAd { ad ->
+                    NativeAdLoader.load(request, object : NativeAdLoaderCallback {
+                        override fun onNativeAdLoaded(nativeAd: NativeAd) {
                             if (!continuation.isActive || !delivered.compareAndSet(false, true)) {
-                                ad.destroy()
+                                nativeAd.destroy()
                             } else if (!requestGate.canRequestAds()) {
-                                ad.destroy()
+                                nativeAd.destroy()
                                 continuation.resume(NativeAdLoadResult.BlockedByRequestGate)
                             } else {
-                                ad.setOnPaidEventListener(com.google.android.gms.ads.OnPaidEventListener { value ->
-                                    paidEventListener.notifyPaid(AdFormat.NATIVE, value)
-                                })
-                                continuation.resume(NativeAdLoadResult.Loaded(ad)) { _, result, _ ->
+                                nativeAd.adEventCallback = object : NativeAdEventCallback {
+                                    override fun onAdPaid(value: AdValue) =
+                                        paidEventListener.notifyPaid(AdFormat.NATIVE, value)
+                                }
+                                continuation.resume(NativeAdLoadResult.Loaded(nativeAd)) { _, result, _ ->
                                     result.ad.destroy()
                                 }
                             }
                         }
-                        .withAdListener(object : AdListener() {
-                            override fun onAdFailedToLoad(error: LoadAdError) {
-                                if (delivered.compareAndSet(false, true) && continuation.isActive) {
-                                    continuation.resume(NativeAdLoadResult.Failed(error.toFailure()))
-                                }
+
+                        override fun onAdFailedToLoad(adError: LoadAdError) {
+                            if (delivered.compareAndSet(false, true) && continuation.isActive) {
+                                continuation.resume(NativeAdLoadResult.Failed(adError.toFailure()))
                             }
-                        })
-                        .withNativeAdOptions(options)
-                        .build()
-                    loader.loadAd(AdRequest.Builder().build())
+                        }
+                    })
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (failure: Exception) {
@@ -261,13 +259,13 @@ public class NativeAdManager(
         }
     }
 
-    private fun nativeAdOptions(placement: NativePlacement?): NativeAdOptions =
-        NativeAdOptions.Builder()
-            .setMediaAspectRatio(placement?.mediaAspectRatio ?: NativeAdOptions.NATIVE_MEDIA_ASPECT_RATIO_LANDSCAPE)
+    private fun nativeAdRequest(adUnitId: String, placement: NativePlacement?): NativeAdRequest =
+        NativeAdRequest.Builder(adUnitId, listOf(NativeAd.NativeAdType.NATIVE))
+            .setMediaAspectRatio(placement?.mediaAspectRatio ?: NativeAd.NativeMediaAspectRatio.LANDSCAPE)
             .setVideoOptions(VideoOptions.Builder().setStartMuted(placement?.startVideoMuted ?: true).build())
             .build()
 
-    private fun LoadAdError.toFailure() = NativeAdLoadFailure(code, domain, message)
+    private fun LoadAdError.toFailure() = NativeAdLoadFailure(code.value, SDK_ERROR_DOMAIN, message)
 
     private fun registerPlacement(placement: NativePlacement) {
         val registered = placements.putIfAbsent(placement.key, placement)

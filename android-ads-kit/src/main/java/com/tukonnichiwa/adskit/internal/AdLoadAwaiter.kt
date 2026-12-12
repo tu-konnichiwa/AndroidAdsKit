@@ -1,6 +1,7 @@
 package com.tukonnichiwa.adskit.internal
 
-import com.google.android.gms.ads.LoadAdError
+import com.google.android.libraries.ads.mobile.sdk.common.FullScreenContentError
+import com.google.android.libraries.ads.mobile.sdk.common.LoadAdError
 import com.tukonnichiwa.adskit.AdLoadFailure
 import com.tukonnichiwa.adskit.AdsRequestGate
 import java.util.concurrent.atomic.AtomicBoolean
@@ -51,5 +52,10 @@ internal suspend fun <T> awaitAdLoad(
     }
 }
 
-internal fun LoadAdError.toAdLoadFailure(): AdLoadFailure = AdLoadFailure(code, domain, message)
+/** Error domain reported for every Next Gen SDK failure; the SDK no longer exposes one. */
+internal const val SDK_ERROR_DOMAIN = "com.google.android.libraries.ads.mobile.sdk"
+
+internal fun LoadAdError.toAdLoadFailure(): AdLoadFailure = AdLoadFailure(code.value, SDK_ERROR_DOMAIN, message)
+
+internal fun FullScreenContentError.toAdLoadFailure(): AdLoadFailure = AdLoadFailure(code.value, SDK_ERROR_DOMAIN, message)
 

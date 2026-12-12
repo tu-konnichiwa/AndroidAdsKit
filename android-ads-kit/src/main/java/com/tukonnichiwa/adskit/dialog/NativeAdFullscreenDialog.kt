@@ -10,7 +10,7 @@ import android.widget.FrameLayout
 import android.widget.ImageButton
 import androidx.annotation.LayoutRes
 import androidx.lifecycle.LifecycleOwner
-import com.google.android.gms.ads.nativead.NativeAd
+import com.google.android.libraries.ads.mobile.sdk.nativead.NativeAd
 import com.tukonnichiwa.adskit.R
 import com.tukonnichiwa.adskit.view.NativeAdView
 

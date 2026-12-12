@@ -1,6 +1,6 @@
 package com.tukonnichiwa.adskit.nativeads
 
-import com.google.android.gms.ads.nativead.NativeAdOptions
+import com.google.android.libraries.ads.mobile.sdk.nativead.NativeAd
 
 /**
  * A named native-ad slot.
@@ -9,7 +9,7 @@ import com.google.android.gms.ads.nativead.NativeAdOptions
  * @property adUnitId primary ad unit requested first
  * @property fallbackAdUnitId optional unit requested when the primary request fails
  * @property preloadCount maximum number of sequential requests to make per preload operation
- * @property mediaAspectRatio desired media aspect ratio from [NativeAdOptions]
+ * @property mediaAspectRatio desired media aspect ratio requested from the SDK
  * @property startVideoMuted whether video assets should start muted
  */
 public data class NativePlacement(
@@ -20,7 +20,7 @@ public data class NativePlacement(
     val cacheLifetimeMillis: Long = 60 * 60 * 1000L,
     val loadTimeoutMillis: Long = 30_000L,
     val preloadCount: Int = 1,
-    val mediaAspectRatio: Int = NativeAdOptions.NATIVE_MEDIA_ASPECT_RATIO_LANDSCAPE,
+    val mediaAspectRatio: NativeAd.NativeMediaAspectRatio = NativeAd.NativeMediaAspectRatio.LANDSCAPE,
     val startVideoMuted: Boolean = true
 ) {
     init {
@@ -33,9 +33,6 @@ public data class NativePlacement(
         require(cacheLifetimeMillis > 0L) { "cacheLifetimeMillis must be greater than zero" }
         require(loadTimeoutMillis in 1L..300_000L) { "loadTimeoutMillis must be between 1 and 300000" }
         require(preloadCount in 1..10) { "preloadCount must be between 1 and 10" }
-        require(mediaAspectRatio in NativeAdOptions.NATIVE_MEDIA_ASPECT_RATIO_UNKNOWN..
-            NativeAdOptions.NATIVE_MEDIA_ASPECT_RATIO_SQUARE
-        ) { "Unsupported media aspect ratio" }
     }
 }
 
@@ -61,7 +58,7 @@ public data class NativeAdLoadFailure(
 /** Result of loading one native ad. The caller owns and must eventually destroy a loaded ad. */
 public sealed interface NativeAdLoadResult {
     /** Loaded ad; ownership transfers to the caller. */
-    public data class Loaded(val ad: com.google.android.gms.ads.nativead.NativeAd) : NativeAdLoadResult
+    public data class Loaded(val ad: NativeAd) : NativeAdLoadResult
     /** Request failed; no ad ownership is transferred. */
     public data class Failed(val error: NativeAdLoadFailure) : NativeAdLoadResult
     /** The configured request gate currently disallows ad requests. */

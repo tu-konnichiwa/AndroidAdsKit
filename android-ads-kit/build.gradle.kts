@@ -46,7 +46,7 @@ afterEvaluate {
 }
 
 dependencies {
-    api(libs.play.services.ads)
+    api(libs.ads.mobile.sdk)
     implementation(libs.shimmer)
     api(libs.androidx.lifecycle.runtime.ktx)
     api(libs.kotlinx.coroutines.android)

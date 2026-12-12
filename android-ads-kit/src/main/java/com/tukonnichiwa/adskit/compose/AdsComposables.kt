@@ -19,7 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.google.android.gms.ads.nativead.NativeAd
+import com.google.android.libraries.ads.mobile.sdk.nativead.NativeAd
 import com.tukonnichiwa.adskit.AdsKit
 import com.tukonnichiwa.adskit.banner.BannerAdOptions
 import com.tukonnichiwa.adskit.banner.BannerAdSession

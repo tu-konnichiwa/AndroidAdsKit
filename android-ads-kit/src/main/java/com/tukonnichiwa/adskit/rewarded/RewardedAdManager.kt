@@ -1,13 +1,11 @@
 package com.tukonnichiwa.adskit.rewarded
 
 import android.app.Activity
-import android.content.Context
 import android.os.Looper
-import com.google.android.gms.ads.AdRequest
-import com.google.android.gms.ads.FullScreenContentCallback
-import com.google.android.gms.ads.LoadAdError
-import com.google.android.gms.ads.rewarded.RewardedAd
-import com.google.android.gms.ads.rewarded.RewardedAdLoadCallback
+import com.google.android.libraries.ads.mobile.sdk.common.AdLoadCallback
+import com.google.android.libraries.ads.mobile.sdk.common.AdRequest
+import com.google.android.libraries.ads.mobile.sdk.common.LoadAdError
+import com.google.android.libraries.ads.mobile.sdk.rewarded.RewardedAd
 import com.tukonnichiwa.adskit.AdFormat
 import com.tukonnichiwa.adskit.AdLoadFailure
 import com.tukonnichiwa.adskit.AdLoadState
@@ -20,9 +18,11 @@ import com.tukonnichiwa.adskit.fullscreen.AdLoadingDialog
 import com.tukonnichiwa.adskit.internal.AdUnitLoadResult
 import com.tukonnichiwa.adskit.internal.FallbackAdSlot
 import com.tukonnichiwa.adskit.internal.FullScreenAdCoordinator
+import com.tukonnichiwa.adskit.internal.FullScreenEvents
 import com.tukonnichiwa.adskit.internal.awaitAdLoad
 import com.tukonnichiwa.adskit.internal.isResumedForAd
-import com.tukonnichiwa.adskit.internal.notifyPaid
+import com.tukonnichiwa.adskit.internal.runOnMain
+import com.tukonnichiwa.adskit.internal.toAdLoadFailure
 import java.io.Closeable
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
@@ -36,18 +36,16 @@ import kotlinx.coroutines.launch
 
 /** Loads and presents rewarded ads, reporting the reward through [FullScreenAdEvent.RewardEarned]. */
 public class RewardedAdManager internal constructor(
-    context: Context,
     private val config: RewardedAdConfig,
     private val gate: AdsRequestGate,
     private val coordinator: FullScreenAdCoordinator,
     private val paidListener: PaidEventListener?
 ) : Closeable {
-    private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val slot = FallbackAdSlot(
         config.highFloorAdUnitId ?: config.adUnitId,
         if (config.highFloorAdUnitId != null) config.adUnitId else config.fallbackAdUnitId,
-        gate, scope, ::loadOne, cacheLifetimeMillis = config.cacheLifetimeMillis,
+        gate, scope, ::loadOne, RewardedAd::destroy, cacheLifetimeMillis = config.cacheLifetimeMillis,
         loadTimeoutMillis = config.loadTimeoutMillis
     )
     public val state: StateFlow<AdLoadState> get() = slot.state
@@ -109,29 +107,26 @@ public class RewardedAdManager internal constructor(
 
     private fun present(ad: RewardedAd, activity: Activity, listener: FullScreenAdEventListener?, lease: FullScreenAdCoordinator.Lease) {
         if (config.immersiveMode) ad.setImmersiveMode(true)
-        ad.setOnPaidEventListener(com.google.android.gms.ads.OnPaidEventListener { value -> paidListener.notifyPaid(AdFormat.REWARDED, value) })
-        ad.fullScreenContentCallback = object : FullScreenContentCallback() {
-            override fun onAdShowedFullScreenContent() { lease.markVisible(); listener?.onEvent(FullScreenAdEvent.Shown(AdFormat.REWARDED)) }
-            override fun onAdDismissedFullScreenContent() { listener?.onEvent(FullScreenAdEvent.Dismissed(AdFormat.REWARDED)); ad.fullScreenContentCallback = null; lease.close(); if (config.reloadAfterDismissOrFailure) slot.preload() }
-            override fun onAdFailedToShowFullScreenContent(error: com.google.android.gms.ads.AdError) { listener?.onEvent(FullScreenAdEvent.Failed(AdFormat.REWARDED, AdLoadFailure(error.code, error.domain, error.message))); ad.fullScreenContentCallback = null; lease.close(); if (config.reloadAfterDismissOrFailure) slot.preload() }
-            override fun onAdClicked() { listener?.onEvent(FullScreenAdEvent.Clicked(AdFormat.REWARDED)) }
-            override fun onAdImpression() { listener?.onEvent(FullScreenAdEvent.Impression(AdFormat.REWARDED)) }
+        val events = FullScreenEvents(AdFormat.REWARDED, lease, listener, paidListener) {
+            ad.adEventCallback = null; ad.destroy()
+            if (config.reloadAfterDismissOrFailure) slot.preload()
         }
+        ad.adEventCallback = events
         val rewardDelivered = AtomicBoolean(false)
         try {
             ad.show(activity) { reward ->
                 if (rewardDelivered.compareAndSet(false, true)) {
-                    listener?.onEvent(FullScreenAdEvent.RewardEarned(AdFormat.REWARDED, reward.type, reward.amount))
+                    runOnMain { listener?.onEvent(FullScreenAdEvent.RewardEarned(AdFormat.REWARDED, reward.type, reward.amount)) }
                 }
             }
         }
-        catch (error: Exception) { ad.fullScreenContentCallback = null; lease.close(); if (config.reloadAfterDismissOrFailure) slot.preload(); listener?.onEvent(FullScreenAdEvent.Failed(AdFormat.REWARDED, AdLoadFailure(-1, "android-ads-kit", error.message.orEmpty()))) }
+        catch (error: Exception) { events.finish(); listener?.onEvent(FullScreenAdEvent.Failed(AdFormat.REWARDED, AdLoadFailure(-1, "android-ads-kit", error.message.orEmpty()))) }
     }
 
-    private suspend fun loadOne(id: String): AdUnitLoadResult<RewardedAd> = awaitAdLoad(gate) { complete ->
-        RewardedAd.load(appContext, id, AdRequest.Builder().build(), object : RewardedAdLoadCallback() {
+    private suspend fun loadOne(id: String): AdUnitLoadResult<RewardedAd> = awaitAdLoad(gate, RewardedAd::destroy) { complete ->
+        RewardedAd.load(AdRequest.Builder(id).build(), object : AdLoadCallback<RewardedAd> {
             override fun onAdLoaded(ad: RewardedAd) = complete(AdUnitLoadResult.Loaded(ad))
-            override fun onAdFailedToLoad(error: LoadAdError) = complete(AdUnitLoadResult.Failed(AdLoadFailure(error.code, error.domain, error.message)))
+            override fun onAdFailedToLoad(adError: LoadAdError) = complete(AdUnitLoadResult.Failed(adError.toAdLoadFailure()))
         })
     }
 }
