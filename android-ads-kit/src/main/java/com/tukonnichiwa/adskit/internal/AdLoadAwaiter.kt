@@ -7,17 +7,16 @@ import com.tukonnichiwa.adskit.AdsRequestGate
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withContext
 
+/** The ad slot calls this from its main-thread scope. SDK callbacks may arrive on a worker. */
 internal suspend fun <T> awaitAdLoad(
     requestGate: AdsRequestGate,
     destroyLateResult: (T) -> Unit = {},
     startRequest: (complete: (AdUnitLoadResult<T>) -> Unit) -> Unit
-): AdUnitLoadResult<T> = withContext(Dispatchers.Main.immediate) {
-    if (!requestGate.canRequestAds()) return@withContext AdUnitLoadResult.Blocked
-    suspendCancellableCoroutine<AdUnitLoadResult<T>> { continuation ->
+): AdUnitLoadResult<T> {
+    if (!requestGate.canRequestAds()) return AdUnitLoadResult.Blocked
+    return suspendCancellableCoroutine { continuation ->
         val delivered = AtomicBoolean(false)
         continuation.invokeOnCancellation { delivered.set(true) }
 
@@ -36,7 +35,9 @@ internal suspend fun <T> awaitAdLoad(
                 return
             }
             when (result) {
-                is AdUnitLoadResult.Loaded -> continuation.resume(result)
+                is AdUnitLoadResult.Loaded -> continuation.resume(result) { _, _, _ ->
+                    destroyLateResult(result.ad)
+                }
                 is AdUnitLoadResult.Failed -> continuation.resume(result)
                 AdUnitLoadResult.Blocked -> continuation.resume(result)
             }

@@ -6,13 +6,14 @@ import com.google.android.libraries.ads.mobile.sdk.common.RequestConfiguration
 import com.google.android.libraries.ads.mobile.sdk.initialization.AdapterStatus
 import com.google.android.libraries.ads.mobile.sdk.initialization.InitializationConfig
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 
 /** Process-wide initializer for the Google Mobile Ads (Next Gen) SDK. */
 public object AdsSdk {
     private val lock = Any()
-    @Volatile
+    private val initializationScope = CoroutineScope(Dispatchers.IO)
     private var initialization: CompletableDeferred<Map<String, AdapterStatus>>? = null
     private var initializationKey: Pair<String, AdsRequestConfiguration>? = null
 
@@ -21,7 +22,8 @@ public object AdsSdk {
      * Concurrent calls await the same SDK initialization. Later calls must provide the same
      * [applicationId] and configuration; a different value throws [IllegalArgumentException].
      *
-     * @param applicationId AdMob app ID (contains `~`). Next Gen reads it from here, not the manifest.
+     * @param applicationId AdMob app ID (contains `~`). Apps that use UMP must also put the
+     * same ID in their manifest.
      */
     public suspend fun initialize(
         context: Context,
@@ -45,22 +47,22 @@ public object AdsSdk {
             }
         }
         if (start) {
-            try {
-                // Google requires initialize() off the main thread.
-                withContext(Dispatchers.IO) {
+            // SDK initialization outlives the coroutine that first requested it.
+            initializationScope.launch {
+                try {
                     val config = InitializationConfig.Builder(applicationId)
                         .setRequestConfiguration(configuration.toSdkConfiguration())
                         .build()
                     MobileAds.initialize(appContext, config) { status ->
                         deferred.complete(status.adapterStatusMap)
                     }
+                } catch (error: Exception) {
+                    synchronized(lock) {
+                        initialization = null
+                        initializationKey = null
+                    }
+                    deferred.completeExceptionally(error)
                 }
-            } catch (error: Exception) {
-                synchronized(lock) {
-                    initialization = null
-                    initializationKey = null
-                }
-                deferred.completeExceptionally(error)
             }
         }
         return deferred.await()

@@ -24,6 +24,7 @@ import com.tukonnichiwa.adskit.internal.toAdLoadFailure
 import com.tukonnichiwa.adskit.fullscreen.AdLoadingDialog
 import java.io.Closeable
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -68,7 +69,7 @@ public class InterstitialAdManager internal constructor(
         val dialog = config.loadingDialogStyle?.let { AdLoadingDialog(activity, it) }
         if (config.preShowDelayMillis > 0L) {
             dialog?.show()
-            scope.launch {
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 var handedToSdk = false
                 try {
                     delay(config.preShowDelayMillis)
@@ -81,7 +82,10 @@ public class InterstitialAdManager internal constructor(
                     handedToSdk = true
                 } finally {
                     dialog?.dismiss()
-                    if (!handedToSdk) lease.close()
+                    if (!handedToSdk) {
+                        lease.close()
+                        ad.destroy()
+                    }
                 }
             }
         } else present(ad, activity, listener, lease)

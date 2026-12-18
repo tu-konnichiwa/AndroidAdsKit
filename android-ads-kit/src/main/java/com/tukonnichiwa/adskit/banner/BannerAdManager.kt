@@ -12,6 +12,7 @@ import com.google.android.libraries.ads.mobile.sdk.banner.AdSize
 import com.google.android.libraries.ads.mobile.sdk.banner.AdView
 import com.google.android.libraries.ads.mobile.sdk.banner.BannerAd
 import com.google.android.libraries.ads.mobile.sdk.banner.BannerAdEventCallback
+import com.google.android.libraries.ads.mobile.sdk.banner.BannerAdRefreshCallback
 import com.google.android.libraries.ads.mobile.sdk.banner.BannerAdRequest
 import com.google.android.libraries.ads.mobile.sdk.common.AdLoadCallback
 import com.google.android.libraries.ads.mobile.sdk.common.AdValue
@@ -189,6 +190,12 @@ public class BannerAdSession internal constructor(
             })
         }
         val paidListener = paidEventListener
+        val deadline = Runnable {
+            if (!closed && generation == requestGeneration) {
+                failAttempt(index, AdLoadFailure(-2, "android-ads-kit", "Banner request timed out"))
+            }
+        }
+        timeout = deadline
         // The SDK calls back on a background thread; state and the timeout handler live on main.
         banner.loadAd(builder.build(), object : AdLoadCallback<BannerAd> {
             override fun onAdLoaded(ad: BannerAd) {
@@ -197,6 +204,23 @@ public class BannerAdSession internal constructor(
                 }
                 runOnMain {
                     if (!closed && generation == requestGeneration) {
+                        ad.bannerAdRefreshCallback = object : BannerAdRefreshCallback {
+                            override fun onAdRefreshed() = runOnMain {
+                                if (!closed && generation == requestGeneration) {
+                                    mutableState.value = BannerAdState.Loaded
+                                }
+                            }
+
+                            override fun onAdFailedToRefresh(adError: LoadAdError) {
+                                val failure = adError.toAdLoadFailure()
+                                runOnMain {
+                                    if (!closed && generation == requestGeneration) {
+                                        // The SDK owns the next automatic refresh.
+                                        mutableState.value = BannerAdState.Failed(failure)
+                                    }
+                                }
+                            }
+                        }
                         timeout?.let(handler::removeCallbacks)
                         timeout = null
                         mutableState.value = BannerAdState.Loaded
@@ -209,13 +233,7 @@ public class BannerAdSession internal constructor(
                 runOnMain { if (!closed && generation == requestGeneration) failAttempt(index, failure) }
             }
         })
-        val deadline = Runnable {
-            if (!closed && generation == requestGeneration) {
-                failAttempt(index, AdLoadFailure(-2, "android-ads-kit", "Banner request timed out"))
-            }
-        }
-        timeout = deadline
-        handler.postDelayed(deadline, options.loadTimeoutMillis)
+        if (timeout === deadline) handler.postDelayed(deadline, options.loadTimeoutMillis)
     }
 
     private fun failAttempt(index: Int, failure: AdLoadFailure) {
@@ -226,7 +244,10 @@ public class BannerAdSession internal constructor(
     }
 
     private fun destroyBannerView() {
-        banner.getBannerAd()?.adEventCallback = null
+        banner.getBannerAd()?.let { ad ->
+            ad.adEventCallback = null
+            ad.bannerAdRefreshCallback = null
+        }
         banner.destroy()
         container.removeView(banner)
     }

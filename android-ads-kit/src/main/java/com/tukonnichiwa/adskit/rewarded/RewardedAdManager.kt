@@ -27,12 +27,11 @@ import java.io.Closeable
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.isActive
 
 /** Loads and presents rewarded ads, reporting the reward through [FullScreenAdEvent.RewardEarned]. */
 public class RewardedAdManager internal constructor(
@@ -83,23 +82,28 @@ public class RewardedAdManager internal constructor(
         if (!bypassInterval && coordinator.isWithinInterval(AdFormat.REWARDED, config.minimumIntervalMillis)) return FullScreenShowResult.CooldownActive
         val lease = coordinator.acquire(AdFormat.REWARDED) ?: return FullScreenShowResult.AnotherAdIsActive
         val dialog = config.loadingDialogStyle?.let { AdLoadingDialog(activity, it).also(AdLoadingDialog::show) }
+        var pendingAd: RewardedAd? = null
         var transferredToPresentation = false
         try {
             val ready = slot.awaitPreload()
             val ad = if (ready) slot.take() else null
+            pendingAd = ad
             if (ad == null || !activity.isResumedForAd() || !gate.canRequestAds()) {
                 return if (!gate.canRequestAds()) FullScreenShowResult.RequestBlocked else FullScreenShowResult.AdNotReady
             }
             if (config.preShowDelayMillis > 0L) delay(config.preShowDelayMillis)
+            if (!gate.canRequestAds()) return FullScreenShowResult.RequestBlocked
             if (!activity.isResumedForAd()) return FullScreenShowResult.ActivityNotResumed
+            if (!scope.isActive) return FullScreenShowResult.AdNotReady
             present(ad, activity, listener, lease)
             transferredToPresentation = true
             return FullScreenShowResult.Started
-        } catch (cancelled: CancellationException) {
-            throw cancelled
         } finally {
             dialog?.dismiss()
-            if (!transferredToPresentation) lease.close()
+            if (!transferredToPresentation) {
+                lease.close()
+                pendingAd?.destroy()
+            }
         }
     }
 

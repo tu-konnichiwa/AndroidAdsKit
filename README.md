@@ -75,6 +75,29 @@ app-specific ID. Keep the value in the app's resources, for example
 ```
 
 Replace the placeholder with the app ID from AdMob. App IDs contain `~`; ad unit IDs contain `/`.
+If you use UMP, add the same App ID to the consuming app's `AndroidManifest.xml` under
+`<application>`:
+
+```xml
+<meta-data
+    android:name="com.google.android.gms.ads.APPLICATION_ID"
+    android:value="@string/admob_app_id" />
+```
+
+When migrating an app from the legacy SDK, remove its direct
+`com.google.android.gms:play-services-ads` dependency. If the app uses mediation, exclude both
+legacy SDK modules from the app's Gradle configurations to avoid duplicate classes:
+
+```kotlin
+configurations.configureEach {
+    exclude(group = "com.google.android.gms", module = "play-services-ads")
+    exclude(group = "com.google.android.gms", module = "play-services-ads-lite")
+}
+```
+
+See [Google's mediation setup guide](https://developers.google.com/admob/android/next-gen/mediation)
+for adapter setup.
+
 Use Google's test ad units while developing (see [Google's Android test ad guide](https://developers.google.com/admob/android/test-ads)):
 
 | Format | Google test ad unit ID |
@@ -92,8 +115,8 @@ testing mediated networks; configure test mode for each mediation network as wel
 ## Initialize and manage consent
 
 Create one `AdsKit` for the application process and reuse it. By default, its request gate uses UMP.
-Refresh consent before loading ads; initialization applies the process-wide Google Mobile Ads request
-configuration and does not itself make an ad request:
+Refresh consent before initializing the SDK because the SDK or a mediation adapter may preload
+ads during initialization. Start ad loads only after initialization completes.
 
 ```kotlin
 class MainActivity : AppCompatActivity() {
@@ -105,21 +128,20 @@ class MainActivity : AppCompatActivity() {
             result.failure?.let { error ->
                 // Log or report the consent error as appropriate for the app.
             }
-
-            adsKit.initialize(
-                applicationId = getString(R.string.admob_app_id),
-                configuration = AdsRequestConfiguration(
-                    testDeviceIds = listOf("YOUR_TEST_DEVICE_HASHED_ID"),
-                    maxAdContentRating = "PG"
-                )
-            )
-            adsKit.setAdsEnabled(result.canRequestAds)
+            applyAdsConsent(adsKit, getString(R.string.admob_app_id), result.canRequestAds)
         }
     }
 }
+
+private suspend fun applyAdsConsent(adsKit: AdsKit, appId: String, canRequestAds: Boolean) {
+    if (canRequestAds) {
+        adsKit.initialize(applicationId = appId)
+    }
+    adsKit.setAdsEnabled(canRequestAds)
+}
 ```
 
-For production, remove the example test device ID or replace it with the device IDs used for QA.
+For QA, pass your test device IDs in `AdsRequestConfiguration`.
 The app ID and `AdsRequestConfiguration` are applied once per process. Every later call to
 `AdsKit.initialize()` or `AdsSdk.initialize()` must pass the same values; a different value throws
 `IllegalArgumentException`. The `childDirectedTreatment` and `underAgeOfConsent` flags default to
@@ -146,7 +168,7 @@ call it from an active `Activity`:
 lifecycleScope.launch {
     val result = adsKit.consent.showPrivacyOptions(this@PrivacyActivity)
     result.failure?.let { error -> /* Log or report the error. */ }
-    adsKit.setAdsEnabled(result.canRequestAds)
+    applyAdsConsent(adsKit, getString(R.string.admob_app_id), result.canRequestAds)
 }
 ```
 
@@ -183,7 +205,9 @@ Available sizes are `BannerAdSize.AnchoredAdaptive` (default), `MediumRectangle`
 `Fixed(AdSize)`, where `AdSize` is `com.google.android.libraries.ads.mobile.sdk.banner.AdSize`. For a collapsible banner, also set `collapsibleEdge` and a unique
 `collapsibleRequestId` in `BannerAdOptions`. `highFloorAdUnitId` is attempted before `adUnitId`;
 `fallbackAdUnitId` is used after `adUnitId` only when no high-floor ID is configured. Each ad-unit
-attempt has its own bounded `loadTimeoutMillis` (maximum five minutes). Pass a `LifecycleOwner` to
+attempt has its own bounded `loadTimeoutMillis` (maximum five minutes). Once loaded, a refresh
+failure emits `Failed` and the SDK keeps managing auto-refresh. A successful refresh emits
+`Loaded` again. Pass a `LifecycleOwner` to
 destroy the banner with that lifecycle (Next Gen manages pause and resume itself); otherwise close the
 session yourself.
 
@@ -329,6 +353,9 @@ appOpen.show(activity)
       implementation("com.google.firebase:firebase-analytics")
   }
   ```
+
+  Keep the merged `android.permission.WAKE_LOCK` permission when using
+  `FirebaseAdRevenueTracker`.
 
   For Meta App Events, add `com.facebook.android:facebook-android-sdk:18.3.0` and configure and
   initialize the Facebook SDK in the app. Then forward paid events to both destinations:
