@@ -33,7 +33,7 @@ dependencies {
 ### Use from JitPack
 
 This repository is configured to publish the `android-ads-kit` release variant through JitPack.
-Push the repository to GitHub and create the first version tag, `v1.0.0`. A consumer adds
+Push the repository to GitHub and create the release tag, `1.1.0`. A consumer adds
 JitPack to dependency resolution in `settings.gradle.kts`:
 
 ```kotlin
@@ -51,11 +51,11 @@ Then use the tag as the dependency version:
 
 ```kotlin
 dependencies {
-    implementation("com.github.tu-konnichiwa.AndroidAdsKit:android-ads-kit:v1.0.0")
+    implementation("com.github.tu-konnichiwa.AndroidAdsKit:android-ads-kit:1.1.0")
 }
 ```
 
-Replace `v1.0.0` with a tag that exists in the GitHub repository. JitPack builds the tagged source
+Use a tag that exists in the GitHub repository. JitPack builds the tagged source
 on demand; this project does not upload releases to Maven Central. See the [JitPack Android
 guide](https://docs.jitpack.io/android/) for repository and build details.
 

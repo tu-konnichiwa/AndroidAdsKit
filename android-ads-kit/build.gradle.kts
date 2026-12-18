@@ -38,7 +38,7 @@ afterEvaluate {
                 groupId = "com.github.tu-konnichiwa.AndroidAdsKit"
                 artifactId = "android-ads-kit"
                 version = providers.environmentVariable("VERSION")
-                    .orElse("1.0.0-SNAPSHOT")
+                    .orElse("1.1.0")
                     .get()
             }
         }
